@@ -17,6 +17,7 @@ NOMBRE = "Control de Brillo"
 ORIGEN = Path(__file__).resolve().parent
 DESTINO = Path(os.environ["LOCALAPPDATA"]) / "Programs" / NOMBRE
 ARCHIVOS = ["brillo.py", "icono.ico"]
+APP_ID = "ControlBrillo.App"  # debe coincidir con APP_ID en brillo.py
 
 
 def _shell():
@@ -47,6 +48,32 @@ def crear_acceso(ruta_lnk: Path, script: Path, icono: Path) -> None:
     lnk.IconLocation = str(icono)
     lnk.Description = "Ajusta el brillo de tus monitores"
     lnk.save()
+    # Misma identidad que la ventana (brillo.APP_ID): así la barra de tareas agrupa
+    # la app abierta con el anclado y usa este icono en vez del de Python.
+    import pythoncom
+    from win32com.propsys import propsys, pscon
+    from win32com.shell import shellcon
+    store = propsys.SHGetPropertyStoreFromParsingName(
+        str(ruta_lnk), None, shellcon.GPS_READWRITE, propsys.IID_IPropertyStore)
+    store.SetValue(pscon.PKEY_AppUserModel_ID, propsys.PROPVARIANTType(APP_ID, pythoncom.VT_LPWSTR))
+    store.Commit()
+
+
+def _anclados_rotos() -> list[Path]:
+    """Anclados a la barra creados desde la ventana: llevan nuestro APP_ID pero no el script."""
+    from win32com.propsys import propsys, pscon
+    from win32com.shell import shellcon
+    carpeta = Path(os.environ["APPDATA"]) / "Microsoft/Internet Explorer/Quick Launch/User Pinned/TaskBar"
+    rotos = []
+    for lnk in carpeta.glob("*.lnk"):
+        try:
+            store = propsys.SHGetPropertyStoreFromParsingName(
+                str(lnk), None, shellcon.GPS_DEFAULT, propsys.IID_IPropertyStore)
+            if store.GetValue(pscon.PKEY_AppUserModel_ID).GetValue() == APP_ID:
+                rotos.append(lnk)
+        except Exception:
+            pass
+    return rotos
 
 
 def instalar() -> None:
@@ -58,6 +85,13 @@ def instalar() -> None:
     inicio, escritorio, _ = _carpetas_accesos()
     for carpeta in (inicio, escritorio):
         crear_acceso(carpeta / f"{NOMBRE}.lnk", script, icono)
+    for anclado in _anclados_rotos():
+        crear_acceso(anclado, script, icono)
+        print(f"Reparado el anclado de la barra de tareas: {anclado.name}")
+
+    # Que el Explorador recargue los iconos en caché (si no, el anclado sigue con el de Python).
+    from win32com.shell import shell, shellcon
+    shell.SHChangeNotify(shellcon.SHCNE_ASSOCCHANGED, shellcon.SHCNF_IDLIST, None, None)
 
     print(f"Instalado en: {DESTINO}")
     print("Accesos directos creados en el menú Inicio y en el escritorio.")
