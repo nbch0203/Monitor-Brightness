@@ -38,7 +38,7 @@ GitHub Actions compila el instalador y la portable y los publica con esas notas.
 - **Modo trabajo automático:** cada minuto calcula la posición del sol para tu sitio y ajusta el brillo según si es de noche, de día con luz difusa, o si el sol entra por la ventana y da hacia la pantalla (lo que más lava la imagen). Se activa con el interruptor, con el preset **Trabajo** o desde la bandeja; **Noche/Día** lo apagan.
   - Sin sensor de luz no sabe si está nublado o si la persiana está bajada: si corriges el brillo a mano (deslizadores, ↑/↓ o Ctrl+Alt+↑/↓), esa corrección se recuerda y se sigue sumando al cálculo. Si mueves solo un monitor, se recuerda para ese monitor.
   - Se pone en pausa con el modo juego oscuro y vuelve al salir de él.
-  - Necesita tu ubicación: pulsa **📍** y escribe latitud y longitud (por ejemplo `40.4, -3.7`). Solo se guarda en tu equipo; sin ella, este modo no cambia el brillo.
+  - Por defecto usa el centro de Madrid. Para poner tu ubicación, pulsa **📍** y escribe latitud y longitud (por ejemplo `41.39, 2.17`). Solo se guarda en tu equipo.
   - Orientación y brillos base en `config.json` → `"trabajo"`: `ventana_azimut` (hacia dónde da la ventana), `mirada_azimut` (hacia dónde miras al mirar el monitor), `noche`, `dia`, `sol`.
 - Flechas ↑ / ↓ suben o bajan todos los monitores de 5 en 5.
 - Solo se abre una vez: si la vuelves a abrir, se muestra la ventana que ya estaba en marcha.

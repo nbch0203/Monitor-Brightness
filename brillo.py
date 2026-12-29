@@ -17,7 +17,7 @@ from monitorcontrol import get_monitors
 
 APP_NAME = "Control de Brillo"
 APP_ID = "ControlBrillo.App"     # también es el AppMutex de instalador.iss
-VERSION = "1.1.0"                # al subirla, añade su sección en CHANGELOG.md
+VERSION = "1.1.1"                # al subirla, añade su sección en CHANGELOG.md
 ICONO = Path(__file__).resolve().with_name("icono.ico")
 CONFIG_PATH = Path(os.environ.get("APPDATA", Path.home())) / "ControlBrillo" / "config.json"
 
@@ -394,10 +394,10 @@ def registrar_atajos(atajos: list[tuple[str, int, bool, object]]) -> list[str]:
 
 # ------------------------------------------------ modo trabajo (el sol) ---
 # Ventana y monitor del usuario: se cambian en config.json → "trabajo". El sitio se pone
-# con el botón 📍 y no tiene valor por defecto: el código es público.
+# con el botón 📍; no pongas aquí el tuyo, que el código es público.
 TRABAJO_DEFAULT = {
-    "lat": None,
-    "lon": None,
+    "lat": 40.4168,                        # centro de Madrid (Puerta del Sol)
+    "lon": -3.7038,
     "ventana_azimut": 171,                 # hacia dónde da la ventana (171° ≈ sur)
     "mirada_azimut": 78,                   # hacia dónde miras al mirar el monitor (≈ este)
     "noche": 35,                           # brillo con la luz de la habitación, sin sol
@@ -504,7 +504,8 @@ def cargar_config() -> dict:
 def _defaults_trabajo(cfg: dict) -> dict:
     t = cfg.setdefault("trabajo", {})
     for k, v in TRABAJO_DEFAULT.items():
-        t.setdefault(k, v)
+        if t.get(k) is None:               # la 1.1.0 guardaba la ubicación vacía
+            t[k] = v
     cfg.setdefault("trabajo_auto", True)
     cfg.setdefault("trabajo_ajuste", 0)            # corrección manual para todos
     cfg.setdefault("trabajo_ajuste_monitor", {})   # corrección manual por monitor
@@ -697,12 +698,25 @@ class App(ctk.CTk):
                       variable=self.var_trabajo, command=self._switch_trabajo,
                       font=ctk.CTkFont(size=12)
                       ).grid(row=4, column=0, padx=14, pady=(4, 0), sticky="w")
-        ctk.CTkButton(maestro, text="📍", width=36, command=self._pedir_ubicacion
+        ctk.CTkButton(maestro, text="📍", width=36, command=self._alternar_ubicacion
                       ).grid(row=4, column=1, padx=(0, 14), pady=(4, 0))
         self.lbl_trabajo = ctk.CTkLabel(maestro, text="", font=ctk.CTkFont(size=11),
                                         text_color="gray", anchor="w", justify="left",
                                         wraplength=400)
         self.lbl_trabajo.grid(row=5, column=0, columnspan=2, padx=14, pady=(0, 8), sticky="w")
+
+        # Ubicación: el botón 📍 muestra u oculta este panel
+        self.panel_ubicacion = ctk.CTkFrame(maestro, fg_color="transparent")
+        self.panel_ubicacion.grid_columnconfigure(0, weight=1)
+        self.entrada_ubicacion = ctk.CTkEntry(self.panel_ubicacion)
+        self.entrada_ubicacion.grid(row=0, column=0, sticky="ew", padx=(0, 8))
+        self.entrada_ubicacion.bind("<Return>", lambda e: self._guardar_ubicacion())
+        self.entrada_ubicacion.bind("<Escape>", lambda e: self._alternar_ubicacion())
+        ctk.CTkButton(self.panel_ubicacion, text="Guardar", width=80,
+                      command=self._guardar_ubicacion).grid(row=0, column=1)
+        self.lbl_ubicacion = ctk.CTkLabel(self.panel_ubicacion, text="", font=ctk.CTkFont(size=11),
+                                          anchor="w", justify="left", wraplength=400)
+        self.lbl_ubicacion.grid(row=1, column=0, columnspan=2, sticky="w")
 
         # Sombras (juegos oscuros)
         self._crear_panel_sombras(row=2)
@@ -927,20 +941,31 @@ class App(ctk.CTk):
         else:
             self.lbl_trabajo.configure(text="Brillo fijo (modo trabajo automático apagado)")
 
-    def _pedir_ubicacion(self):
+    def _alternar_ubicacion(self):
+        if self.panel_ubicacion.winfo_manager():
+            self.panel_ubicacion.grid_forget()
+            return
         t = self.cfg["trabajo"]
-        ayuda = ("Latitud y longitud en decimal, por ejemplo: 40.4, -3.7\n"
-                 "(en Google Maps, clic derecho en el mapa para copiarlas).\n"
-                 "Solo se guardan en este equipo.")
-        texto = ayuda if t["lat"] is None else f"{ayuda}\n\nAhora: {t['lat']:.4f}, {t['lon']:.4f}"
-        while (entrada := ctk.CTkInputDialog(title="Tu ubicación", text=texto).get_input()) is not None:
-            if coordenadas := leer_coordenadas(entrada):
-                t["lat"], t["lon"] = coordenadas
-                guardar_config(self.cfg)
-                self.lbl_pie.configure(text=f"Ubicación guardada: {t['lat']}, {t['lon']}")
-                self._aplicar_trabajo()
-                return
-            texto = f"«{entrada}» no es válido.\n\n{ayuda}"
+        self.entrada_ubicacion.delete(0, "end")
+        self.entrada_ubicacion.insert(0, f"{t['lat']}, {t['lon']}")
+        self.lbl_ubicacion.configure(
+            text="Latitud, longitud (en Google Maps, clic derecho en el mapa para\n"
+                 "copiarlas). Solo se guardan en este equipo.", text_color="gray")
+        self.panel_ubicacion.grid(row=6, column=0, columnspan=2, sticky="ew", padx=14, pady=(0, 8))
+        self.entrada_ubicacion.focus()
+        self.entrada_ubicacion.select_range(0, "end")
+
+    def _guardar_ubicacion(self):
+        coordenadas = leer_coordenadas(self.entrada_ubicacion.get())
+        if not coordenadas:
+            self.lbl_ubicacion.configure(text="No es válido. Escríbelo así: 40.4168, -3.7038",
+                                         text_color="#e07a5f")
+            return
+        self.cfg["trabajo"]["lat"], self.cfg["trabajo"]["lon"] = coordenadas
+        guardar_config(self.cfg)
+        self._alternar_ubicacion()
+        self.lbl_pie.configure(text="Ubicación guardada")
+        self._aplicar_trabajo()
 
     def _guardar_luego(self):
         if self._job_guardar:
@@ -969,10 +994,6 @@ class App(ctk.CTk):
 
     def _aplicar_trabajo(self):
         """Calcula el brillo según el sol y lo pone en los monitores (si toca)."""
-        if None in (self.cfg["trabajo"]["lat"], self.cfg["trabajo"]["lon"]):
-            self.lbl_trabajo.configure(
-                text="Pulsa 📍 y pon tu ubicación para usar el modo trabajo automático")
-            return
         try:
             valor, texto = brillo_trabajo(self.cfg["trabajo"])
         except Exception as e:

@@ -5,13 +5,16 @@ import sys
 
 import brillo
 
-# Ubicación: sin valor por defecto en el código, y solo se aceptan coordenadas válidas.
-assert brillo.TRABAJO_DEFAULT["lat"] is brillo.TRABAJO_DEFAULT["lon"] is None
+# Ubicación: Madrid si falta o está vacía, se respeta la guardada y solo se aceptan válidas.
+madrid = (40.4168, -3.7038)
+for guardada, esperada in (({}, madrid), ({"lat": None, "lon": None}, madrid), ({"lat": 0, "lon": 2.5}, (0, 2.5))):
+    t = brillo._defaults_trabajo({"trabajo": guardada})["trabajo"]
+    assert (t["lat"], t["lon"]) == esperada, t
 for texto in ("40.4, -3.7", " 40.4,-3.7 ", "40.4 -3.7"):
     assert brillo.leer_coordenadas(texto) == (40.4, -3.7), texto
 for texto in ("", "Madrid", "40.4", "40,4, -3,7", "91, 0", "0, 181"):
     assert brillo.leer_coordenadas(texto) is None, texto
-assert 0 <= brillo.brillo_trabajo({**brillo.TRABAJO_DEFAULT, "lat": 40.4, "lon": -3.7})[0] <= 100
+assert 0 <= brillo.brillo_trabajo(brillo.TRABAJO_DEFAULT)[0] <= 100
 
 # Segunda apertura: no arranca y avisa a la primera.
 brillo.APP_ID = f"ControlBrillo.Test{os.getpid()}"

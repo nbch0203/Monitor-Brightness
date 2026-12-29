@@ -2,6 +2,11 @@
 
 GitHub Actions publica la sección de cada versión como resumen en su release.
 
+## 1.1.1
+
+- El modo trabajo automático usa el centro de Madrid mientras no pongas tu ubicación con el botón 📍.
+- La ubicación se escribe en la propia ventana, sin abrir otra.
+
 ## 1.1.0
 
 - La app ya no se abre dos veces: si ya está abierta (aunque esté en la bandeja), se muestra su ventana.
