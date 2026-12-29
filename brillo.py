@@ -5,6 +5,7 @@ y de la pantalla integrada (portátiles) por WMI.
 import json
 import math
 import os
+import re
 import sys
 import threading
 import time
@@ -15,7 +16,8 @@ import customtkinter as ctk
 from monitorcontrol import get_monitors
 
 APP_NAME = "Control de Brillo"
-APP_ID = "ControlBrillo.App"
+APP_ID = "ControlBrillo.App"     # también es el AppMutex de instalador.iss
+VERSION = "1.1.0"                # al subirla, añade su sección en CHANGELOG.md
 ICONO = Path(__file__).resolve().with_name("icono.ico")
 CONFIG_PATH = Path(os.environ.get("APPDATA", Path.home())) / "ControlBrillo" / "config.json"
 
@@ -25,6 +27,37 @@ try:
     ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(APP_ID)
 except Exception:
     pass
+
+
+# -------------------------------------------------------- instancia única ---
+def instancia_unica() -> int | None:
+    """
+    Devuelve el evento con el que otras aperturas piden mostrar la ventana, o None
+    si la app ya estaba abierta (en ese caso ya se le ha avisado).
+    """
+    from ctypes import wintypes
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32.CreateEventW.restype = k32.CreateMutexW.restype = wintypes.HANDLE
+    k32.SetEvent.argtypes = [wintypes.HANDLE]
+    # El evento va antes que el mutex: así existe siempre que alguien vea el mutex ocupado.
+    evento = k32.CreateEventW(None, False, False, f"{APP_ID}.mostrar")
+    ctypes.set_last_error(0)
+    k32.CreateMutexW(None, False, APP_ID)
+    if ctypes.get_last_error() in (183, 5):     # ya existe / existe pero es de un proceso admin
+        ctypes.windll.user32.AllowSetForegroundWindow(-1)   # deja que la otra pase al frente
+        if evento:
+            k32.SetEvent(evento)
+        return None
+    return evento
+
+
+def esperar_avisos(evento: int, avisar) -> None:
+    """Llama a avisar() cada vez que se intenta abrir la app otra vez."""
+    from ctypes import wintypes
+    esperar = ctypes.WinDLL("kernel32").WaitForSingleObject
+    esperar.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+    while esperar(evento, 0xFFFFFFFF) == 0:
+        avisar()
 
 
 # --------------------------------------------------------- inicio Windows ---
@@ -55,12 +88,15 @@ def set_inicio_con_windows(activar: bool) -> None:
     exe = Path(sys.executable)
     pyw = exe.with_name("pythonw.exe")
     script = Path(__file__).resolve()
+    icono = ICONO
+    if getattr(sys, "frozen", False):       # .exe: __file__ apunta a una carpeta interna
+        pyw = script = icono = exe
     lnk = win32com.client.Dispatch("WScript.Shell").CreateShortCut(str(ruta))
     lnk.TargetPath = str(pyw if pyw.exists() else exe)
-    lnk.Arguments = f'"{script}"'
+    lnk.Arguments = "" if script == exe else f'"{script}"'
     lnk.WorkingDirectory = str(script.parent)
-    if ICONO.exists():
-        lnk.IconLocation = str(ICONO)
+    if icono.exists():
+        lnk.IconLocation = str(icono)
     lnk.save()
 PRESETS_DEFAULT = {"Noche": 15, "Trabajo": 50, "Día": 85}
 
@@ -357,7 +393,8 @@ def registrar_atajos(atajos: list[tuple[str, int, bool, object]]) -> list[str]:
 
 
 # ------------------------------------------------ modo trabajo (el sol) ---
-# Sitio, ventana y monitor del usuario. Se pueden cambiar en config.json → "trabajo".
+# Ventana y monitor del usuario: se cambian en config.json → "trabajo". El sitio se pone
+# con el botón 📍 y no tiene valor por defecto: el código es público.
 TRABAJO_DEFAULT = {
     "lat": None,
     "lon": None,
@@ -368,6 +405,16 @@ TRABAJO_DEFAULT = {
     "sol": 85,                             # brillo con el sol entrando y dando en la pantalla
 }
 INTERVALO_TRABAJO_MS = 60_000
+
+
+def leer_coordenadas(texto: str) -> tuple[float, float] | None:
+    """«40.4, -3.7» (como las copia Google Maps) → (lat, lon), o None si no son válidas."""
+    num = r"([+-]?\d+(?:\.\d+)?)"
+    m = re.fullmatch(rf"\s*{num}\s*[,;\s]\s*{num}\s*", texto)
+    if not m:
+        return None
+    lat, lon = float(m[1]), float(m[2])
+    return (lat, lon) if abs(lat) <= 90 and abs(lon) <= 180 else None
 
 
 def posicion_sol(lat: float, lon: float, cuando=None) -> tuple[float, float]:
@@ -649,7 +696,9 @@ class App(ctk.CTk):
         ctk.CTkSwitch(maestro, text="Modo trabajo automático (sol y ventana)",
                       variable=self.var_trabajo, command=self._switch_trabajo,
                       font=ctk.CTkFont(size=12)
-                      ).grid(row=4, column=0, columnspan=2, padx=14, pady=(4, 0), sticky="w")
+                      ).grid(row=4, column=0, padx=14, pady=(4, 0), sticky="w")
+        ctk.CTkButton(maestro, text="📍", width=36, command=self._pedir_ubicacion
+                      ).grid(row=4, column=1, padx=(0, 14), pady=(4, 0))
         self.lbl_trabajo = ctk.CTkLabel(maestro, text="", font=ctk.CTkFont(size=11),
                                         text_color="gray", anchor="w", justify="left",
                                         wraplength=400)
@@ -878,6 +927,21 @@ class App(ctk.CTk):
         else:
             self.lbl_trabajo.configure(text="Brillo fijo (modo trabajo automático apagado)")
 
+    def _pedir_ubicacion(self):
+        t = self.cfg["trabajo"]
+        ayuda = ("Latitud y longitud en decimal, por ejemplo: 40.4, -3.7\n"
+                 "(en Google Maps, clic derecho en el mapa para copiarlas).\n"
+                 "Solo se guardan en este equipo.")
+        texto = ayuda if t["lat"] is None else f"{ayuda}\n\nAhora: {t['lat']:.4f}, {t['lon']:.4f}"
+        while (entrada := ctk.CTkInputDialog(title="Tu ubicación", text=texto).get_input()) is not None:
+            if coordenadas := leer_coordenadas(entrada):
+                t["lat"], t["lon"] = coordenadas
+                guardar_config(self.cfg)
+                self.lbl_pie.configure(text=f"Ubicación guardada: {t['lat']}, {t['lon']}")
+                self._aplicar_trabajo()
+                return
+            texto = f"«{entrada}» no es válido.\n\n{ayuda}"
+
     def _guardar_luego(self):
         if self._job_guardar:
             self.after_cancel(self._job_guardar)
@@ -905,6 +969,10 @@ class App(ctk.CTk):
 
     def _aplicar_trabajo(self):
         """Calcula el brillo según el sol y lo pone en los monitores (si toca)."""
+        if None in (self.cfg["trabajo"]["lat"], self.cfg["trabajo"]["lon"]):
+            self.lbl_trabajo.configure(
+                text="Pulsa 📍 y pon tu ubicación para usar el modo trabajo automático")
+            return
         try:
             valor, texto = brillo_trabajo(self.cfg["trabajo"])
         except Exception as e:
@@ -1115,4 +1183,12 @@ class App(ctk.CTk):
 
 
 if __name__ == "__main__":
-    App().mainloop()
+    evento = instancia_unica()
+    if evento is None:
+        sys.exit(0)
+    app = App()
+    # El hilo arranca con el mainloop ya en marcha: antes, app.after fallaría desde otro hilo.
+    app.after(0, lambda: threading.Thread(
+        target=esperar_avisos, args=(evento, lambda: app.after(0, app._mostrar_ventana)),
+        daemon=True).start())
+    app.mainloop()

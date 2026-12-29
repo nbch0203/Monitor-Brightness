@@ -1,0 +1,50 @@
+# Publica el instalador y la versión portable al subir una etiqueta vX.Y.Z
+name: Publicar versión
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  publicar:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - run: python -m pip install -r requirements.txt
+      - run: python test_brillo.py
+
+      - name: Comprobar la etiqueta y sacar las notas de CHANGELOG.md
+        shell: python
+        run: |
+          import os, re, sys
+          from pathlib import Path
+          sys.path.insert(0, os.getcwd())
+          import brillo
+          etiqueta = os.environ["GITHUB_REF_NAME"]
+          if etiqueta != f"v{brillo.VERSION}":
+              sys.exit(f"La etiqueta {etiqueta} no coincide con VERSION = {brillo.VERSION} en brillo.py")
+          _, version, texto, anterior, *_ = re.split(r"^## (.+)$", Path("CHANGELOG.md").read_text("utf-8"), flags=re.M)
+          if version != brillo.VERSION or not texto.strip():
+              sys.exit(f"Falta la sección {brillo.VERSION} arriba en CHANGELOG.md")
+          Path("notas.md").write_text(f"## Cambios de la {anterior} a la {version}\n\n{texto.strip()}\n", "utf-8")
+
+      - run: choco install innosetup --yes --no-progress
+      - name: Compilar
+        shell: cmd
+        run: call .\compilar.bat < NUL
+
+      - name: Publicar
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >
+          gh release create $env:GITHUB_REF_NAME
+          dist/ControlDeBrillo-Portable.exe
+          dist/ControlDeBrillo-Instalador.exe
+          --verify-tag --title "Control de Brillo $env:GITHUB_REF_NAME"
+          --notes-file notas.md --generate-notes
